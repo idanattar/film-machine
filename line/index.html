@@ -63,7 +63,8 @@ const COLORS=[
   {id:'black',  dark:true,       rgb:[255,255,255]}];  /* read only on white paper: black on a black record is invisible */
 /* default: one thin continuous white line; the stickers only bend and move it. index.html#color = the colored version */
 const MONO=location.hash!=='#color';
-const MANDALA=location.hash==='#mandala';   /* index.html#mandala = a symmetric map of the stickers on the record */
+const SPIRAL=location.hash==='#mandala';   /* #mandala = the line wound into a spiral with 8-fold mirror symmetry */
+const MAP=location.hash==='#map';           /* #map = a steady map of the stickers on the record, in 4 rings */
 const BLACK=COLORS.length-1,MIN_SAT=.42,MIN_VAL=.2;   /* the pastel orange measures only ~50% saturation */
 
 /* ---------- saved reading line, drawn between two points (the only setting) ---------- */
@@ -239,7 +240,8 @@ function frame(dt){
     else if(e.k==='echo')echo=Math.max(echo,fall*e.a)}
   if(rush>0)y=H*.5+base+(y-H*.5-base)*(1-Math.min(.85,rush*.6));
   for(let i=fx.length-1;i>=0;i--)if(t-fx[i].t0>fx[i].dur)fx.splice(i,1);
-  if(MANDALA){mandala(dt);return}
+  if(SPIRAL){spiral(dt,rush,x-penX,y-H*.5,gap);return}
+  if(MAP){mapDraw(dt);return}
   tint*=Math.pow(.45,dt);
   const m=tint,c=[235+(col[0]-235)*m,235+(col[1]-235)*m,235+(col[2]-235)*m];
   for(const p of pts)p.x-=scroll*dt;
@@ -292,7 +294,7 @@ function scanAll(){   /* every sticker in the whole picture, not only on the rea
   return out;
 }
 function mapUpdate(now){
-  if(!MANDALA||!lastFrame||!lastFrame.fresh)return;lastFrame.fresh=false;
+  if(!MAP||!lastFrame||!lastFrame.fresh)return;lastFrame.fresh=false;
   const dt=Math.min(.2,(now-lastScan)/1000);lastScan=now;const g=geom(rl);
   const blobs=scanAll().map(b=>{const px=b.x*AR-g.ax,py=b.y-g.ay;return{...b,ang:Math.atan2(py,px),rad:Math.hypot(px,py)/g.len}}).filter(b=>b.rad>.06&&b.rad<=1.1);
   /* follow the rotation: match each sticker to its mark where the record should have turned it, and average the error */
@@ -310,7 +312,7 @@ function mapUpdate(now){
   for(const m of marks){if(m.hit)continue;const a=m.th+phi,x=(g.ax+Math.cos(a)*m.rad*g.len)/AR,y=g.ay+Math.sin(a)*m.rad*g.len;
     if(x>0&&x<1&&y>0&&y<1)m.miss+=dt;if(m.miss>1.2)m.gone=true}
 }
-function mandala(dt){
+function mapDraw(dt){
   for(const m of marks)m.grow=clamp(m.grow+(m.gone?-1.5:1.5)*dt,0,1);marks=marks.filter(m=>!(m.gone&&m.grow<=0));
   const S=Math.min(W,H),A=S*.03,M=480,gl=geom(rl),play=((Math.atan2(gl.dy,gl.dx)-phi)%TAU+TAU)%TAU;
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
@@ -335,6 +337,34 @@ function mandala(dt){
     const ip=Math.round(play/TAU*M),hp=ring[ip];ctx.globalAlpha=ms.length?1:.35;ctx.fillStyle='#fff';
     for(let k=0;k<SYM;k++){const P=mandalaPoint(k,hp[0],hp[1]);ctx.beginPath();ctx.arc(P[0],P[1],(k?1.3:2.2)*dpr,0,TAU);ctx.fill()}}
   ctx.globalAlpha=1;
+}
+
+/* ---------- spiral mandala (#mandala) ----------
+   Rules: one continuous line spirals out from the centre, one ring per pass.
+   The circle is cut into 8 slices; every other slice is a mirror image, so the copies meet exactly at the seams
+   and the whole drawing stays one unbroken spiral. A sticker pushes the line outward/inward (or loops along it),
+   so each gesture becomes a petal repeated 8 times. When the spiral reaches the edge the mandala is finished,
+   it fades, and a new one begins. */
+const RINGS=16;
+const sheet=document.createElement('canvas'),sc=sheet.getContext('2d');
+let sphi=0,ring=0,lastP=null,fading=0;
+function spiral(dt,rush,dx,dy,gap){
+  const S=Math.min(W,H),R0=S*.03,Rmax=S*.46,gapR=(Rmax-R0)/RINGS,MS=gapR/(H*.15);   /* a full spike reaches about one ring away */
+  if(sheet.width!==W||sheet.height!==H){sheet.width=W;sheet.height=H;lastP=null}
+  if(fading>0){fading-=dt;sc.globalCompositeOperation='destination-out';sc.fillStyle=`rgba(0,0,0,${Math.min(1,dt*1.5).toFixed(3)})`;sc.fillRect(0,0,W,H);sc.globalCompositeOperation='source-over';
+    if(fading<=0){sc.clearRect(0,0,W,H);sphi=0;ring=0;lastP=null}}
+  else{
+    const rb=R0+gapR*(ring+sphi/WEDGE);                       /* radius grows evenly: one gap per ring */
+    sphi+=60*dpr*dt*(1+1.1*rush)/Math.max(rb,S*.04);          /* the pen moves at a steady speed along the line */
+    while(sphi>=WEDGE){sphi-=WEDGE;ring++}
+    const r=Math.max(1,rb+dy*MS),a=sphi+dx*MS/Math.max(r,S*.05);
+    if(lastP&&!gap){sc.strokeStyle='#e9e9e9';sc.lineWidth=1.2*dpr;sc.lineCap='round';sc.lineJoin='round';sc.beginPath();
+      for(let k=0;k<SYM;k++){const A=mandalaPoint(k,lastP[0],lastP[1]),B=mandalaPoint(k,r,a);sc.moveTo(A[0],A[1]);sc.lineTo(B[0],B[1])}sc.stroke()}
+    lastP=[r,a];
+    if(ring>=RINGS)fading=3;
+  }
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.drawImage(sheet,0,0);
+  if(lastP&&fading<=0){ctx.fillStyle='#fff';for(let k=0;k<SYM;k++){const P=mandalaPoint(k,lastP[0],lastP[1]);ctx.beginPath();ctx.arc(P[0],P[1],(k?1.4:2.4)*dpr,0,TAU);ctx.fill()}}
 }
 
 /* ---------- instant feedback: what the camera sees, and what to fix ----------
