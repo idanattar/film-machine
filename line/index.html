@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Line Machine</title>
+<meta name="claude:search" content="A camera-only installation page: a webcam reads colored round stickers on a spinning record or paper strip, and each color changes one continuous glowing line on a black screen. Red breaks it into spikes, yellow makes it thick and glowing, green turns it into a wave, blue draws a loop. Minimal setup, like an oscilloscope or pen plotter driven by stickers.">
+<style>
+/* VOICE: almost nothing on screen; the line is the work.
+   IDEA: a pen plotter / oscilloscope trace written by stickers.
+   PICTURE: one luminous line crossing black, bending in the sticker's color.
+   COLOUR and TYPE: black, white line, the four sticker colors; system sans, small.
+   LAYOUT: full-screen line, small camera view in a corner that hides with H. */
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#ddd;font:14px/1.4 system-ui,-apple-system,Segoe UI,Arial,sans-serif;overflow:hidden}
+#line{position:fixed;inset:0;width:100%;height:100%;display:block}
+.ui{transition:opacity .4s}
+body.clean .ui{opacity:0;pointer-events:none}
+#camBox{position:fixed;left:16px;bottom:16px;width:min(320px,42vw);aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:#111;box-shadow:0 0 0 1px #333}
+#cam{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+#legend{position:fixed;top:16px;right:16px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:#aaa;max-width:70vw}
+#legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-left:6px;vertical-align:-1px}
+#hint{position:fixed;left:16px;bottom:calc(16px + min(320px,42vw)*.75 + 8px);font-size:12px;color:#888;max-width:min(320px,42vw)}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
+#msg button{margin-top:12px;height:44px;padding:0 20px;border-radius:8px;border:1px solid #555;background:#1a1a1a;color:#fff;font:inherit;cursor:pointer}
+#msg[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="line"></canvas>
+<div id="legend" class="ui"><span><i style="background:#ff3b2f"></i>אדום — שבירה</span><span><i style="background:#ffe11a"></i>צהוב — זוהר</span><span><i style="background:#16c47f"></i>ירוק — גל</span><span><i style="background:#2f5bff"></i>כחול — לולאה</span></div>
+<p id="hint" class="ui">גררו מלבן על תמונת המצלמה מעל המדבקות. הקו האדום הוא קו הקריאה. H מסתיר · F מסך מלא · C מחליף מצלמה</p>
+<div id="camBox" class="ui"><canvas id="cam" aria-label="Camera view: drag to set the reading area"></canvas></div>
+<div id="msg"><div><div id="msgText">פותחים מצלמה…</div><button id="go" hidden>הפעלת מצלמה</button></div></div>
+
+<script>
+{
+'use strict';
+const $=s=>document.querySelector(s);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const TAU=Math.PI*2;
+/* ---------- the four sticker colors (fixed; no calibration) ---------- */
+const COLORS=[
+  {id:'red',   hue:4,   rgb:[255,59,47]},
+  {id:'yellow',hue:54,  rgb:[255,225,26]},
+  {id:'green', hue:155, rgb:[22,196,127]},
+  {id:'blue',  hue:230, rgb:[47,91,255]}];
+const MIN_SAT=.5,MIN_VAL=.2,TOL=18;
+
+/* ---------- saved reading area (the only setting) ---------- */
+let zone={x0:.1,y0:.58,x1:.9,y1:.95};
+try{const z=JSON.parse(localStorage.getItem('line-machine.zone'));if(z&&z.x1>z.x0&&z.y1>z.y0)zone=z}catch(e){}
+const saveZone=()=>{try{localStorage.setItem('line-machine.zone',JSON.stringify(zone))}catch(e){}};
+
+/* ---------- camera ---------- */
+const video=document.createElement('video');video.muted=true;video.playsInline=true;
+const work=document.createElement('canvas'),wx=work.getContext('2d',{willReadFrequently:true});
+let stream=null,devices=[],devIdx=0,newFrame=true;
+async function startCam(){
+  try{
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    const id=devices[devIdx]&&devices[devIdx].deviceId;
+    stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:id?{exact:id}:undefined,width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false});
+    video.srcObject=stream;await video.play();$('#msg').hidden=true;
+    devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    const cur=stream.getVideoTracks()[0].getSettings().deviceId,i=devices.findIndex(d=>d.deviceId===cur);if(i>=0)devIdx=i;
+    if(video.requestVideoFrameCallback){const tick=()=>{newFrame=true;video.requestVideoFrameCallback(tick)};video.requestVideoFrameCallback(tick)}
+  }catch(e){$('#msg').hidden=false;$('#msgText').textContent='אין גישה למצלמה. אשרו גישה בשורת הכתובת, או פתחו את הקובץ ב-Chrome.';$('#go').hidden=false}
+}
+$('#go').addEventListener('click',startCam);
+
+/* ---------- detection: color blobs that cross the reading line ---------- */
+function hueOf(r,g,b){const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;if(!d)return 0;let h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;return h<0?h+360:h}
+const hueDist=(a,b)=>{const d=Math.abs(a-b)%360;return d>180?360-d:d};
+let lbl=null,cls=null,tracks=[],areas=[],flashes=[];
+function detect(){
+  const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return[];
+  const W=160,H=Math.round(160*vh/vw);
+  if(work.width!==W||work.height!==H){work.width=W;work.height=H;lbl=new Int32Array(W*H);cls=new Int8Array(W*H)}
+  wx.drawImage(video,0,0,W,H);const d=wx.getImageData(0,0,W,H).data;
+  const X0=Math.floor(zone.x0*W),X1=Math.ceil(zone.x1*W),Y0=Math.floor(zone.y0*H),Y1=Math.ceil(zone.y1*H);
+  cls.fill(0);lbl.fill(0);
+  for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const i=y*W+x,p=i*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+    if(mx/255<MIN_VAL||(mx-mn)/mx<MIN_SAT)continue;const h=hueOf(r,g,b);let best=0,bd=TOL;
+    for(let k=0;k<4;k++){const dd=hueDist(h,COLORS[k].hue);if(dd<bd){bd=dd;best=k+1}}cls[i]=best}
+  const out=[],st=[];let L=0;
+  for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const i=y*W+x,c=cls[i];if(!c||lbl[i])continue;
+    L++;let n=0,sx=0,sy=0;st.length=0;st.push(i);lbl[i]=L;
+    while(st.length){const j=st.pop(),jx=j%W,jy=(j-jx)/W;n++;sx+=jx;sy+=jy;
+      for(const q of [jx>X0?j-1:-1,jx<X1-1?j+1:-1,jy>Y0?j-W:-1,jy<Y1-1?j+W:-1])if(q>=0&&!lbl[q]&&cls[q]===c){lbl[q]=L;st.push(q)}}
+    if(n>=6&&n<=(X1-X0)*(Y1-Y0)*.12)out.push({c:c-1,x:sx/n/W,y:sy/n/H,area:n})}
+  return out;
+}
+function readCamera(dt,now){
+  if(!newFrame||video.readyState<2)return;newFrame=!video.requestVideoFrameCallback;
+  const unit=areas.length?[...areas].sort((a,b)=>a-b)[Math.floor(areas.length*.3)]:30;
+  const blobs=detect().filter(b=>areas.length<20||b.area<=unit*12);
+  for(const b of blobs)areas.push(b.area);if(areas.length>80)areas.splice(0,areas.length-80);
+  const line=(zone.x0+zone.x1)/2;
+  for(const t of tracks)t.hit=false;
+  for(const b of blobs){let best=null,bd=.12;
+    for(const t of tracks){if(t.c!==b.c||t.hit)continue;const dd=Math.hypot(b.x-t.x,b.y-t.y);if(dd<bd){bd=dd;best=t}}
+    if(best){const px=best.x;best.x=b.x;best.y=b.y;best.area=b.area;best.hit=true;best.miss=0;best.age++;
+      if(best.age>1&&(px-line)*(b.x-line)<0&&Math.abs(b.x-best.x0)>.04&&now-best.last>250){best.last=now;best.x0=b.x;
+        const size=clamp(Math.sqrt(b.area/unit),.6,2.5),across=clamp((b.y-zone.y0)/(zone.y1-zone.y0),0,1);
+        trigger(b.c,size,across);flashes.push({x:b.x,y:b.y,t:now,c:b.c})}}
+    else tracks.push({c:b.c,x:b.x,y:b.y,x0:b.x,area:b.area,hit:true,miss:0,age:0,last:0})}
+  for(const t of tracks)if(!t.hit)t.miss++;tracks=tracks.filter(t=>t.miss<6);
+  /* strip speed: how fast tracked stickers move sideways */
+  let v=0,n=0;for(const t of tracks)if(t.hit&&t.prev!==undefined){v+=Math.abs(t.x-t.prev)/Math.max(dt,.01);n++}
+  for(const t of tracks)t.prev=t.x;
+  speed=speed*.9+(n?v/n:0)*.1;
+}
+
+/* ---------- the line ---------- */
+const cv=$('#line'),ctx=cv.getContext('2d');
+let W=1,H=1,dpr=1,speed=0,t=0;
+const pts=[];                       /* {x,y,r,g,b,w,glow} in device pixels */
+const fx=[];                        /* active effects */
+let col=[235,235,235],tint=0;       /* current pen color mixes toward the last sticker */
+function resize(){dpr=Math.min(2,devicePixelRatio||1);const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+  if(w!==cv.width||h!==cv.height){const sx=w/(cv.width||w),sy=h/(cv.height||h);for(const p of pts){p.x*=sx;p.y*=sy}cv.width=w;cv.height=h}W=w;H=h}
+addEventListener('resize',resize);resize();
+function trigger(c,size,across){
+  const amp=(.6+.8*across)*size,now=t;
+  col=COLORS[c].rgb.slice();tint=1;
+  if(c===0)fx.push({k:'spike',t0:now,dur:.45,a:H*.16*amp,sign:Math.random()<.5?1:-1});
+  if(c===1)fx.push({k:'glow',t0:now,dur:1.6,a:amp});
+  if(c===2)fx.push({k:'wave',t0:now,dur:2.2,a:H*.09*amp,f:2.2+amp});
+  if(c===3)fx.push({k:'loop',t0:now,dur:.9,a:H*.07*amp,dir:Math.random()<.5?1:-1});
+}
+function frame(dt){
+  t+=dt;
+  const scroll=(90+520*clamp(speed,0,1.2))*dpr;   /* the line moves faster when the record spins */
+  const penX=W*.72;let y=H*.5+Math.sin(t*.7)*H*.015+Math.sin(t*1.9)*H*.006,x=penX,w=2.2*dpr,glow=0;
+  for(const e of fx){const u=(t-e.t0)/e.dur;if(u<0||u>1)continue;const fall=1-u;
+    if(e.k==='spike'){const z=Math.sin(u*Math.PI*9);y+=e.sign*e.a*fall*(z>0?1:-1)*Math.abs(z)**.3}
+    else if(e.k==='glow'){w+=7*dpr*e.a*fall;glow=Math.max(glow,fall*e.a)}
+    else if(e.k==='wave'){y+=Math.sin(u*e.dur*e.f*TAU)*e.a*Math.min(1,fall*1.6)}
+    else if(e.k==='loop'){const th=u*TAU;x+=Math.sin(th)*e.a*1.6;y+=e.dir*(1-Math.cos(th))*e.a}}
+  for(let i=fx.length-1;i>=0;i--)if(t-fx[i].t0>fx[i].dur)fx.splice(i,1);
+  tint*=Math.pow(.45,dt);
+  const m=tint,c=[235+(col[0]-235)*m,235+(col[1]-235)*m,235+(col[2]-235)*m];
+  for(const p of pts)p.x-=scroll*dt;
+  pts.push({x,y,r:c[0],g:c[1],b:c[2],w,glow});
+  while(pts.length&&pts[0].x<-40*dpr)pts.shift();
+  if(pts.length>4000)pts.splice(0,pts.length-4000);
+  /* draw */
+  ctx.globalCompositeOperation='source-over';ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  ctx.lineCap='round';ctx.lineJoin='round';ctx.globalCompositeOperation='lighter';
+  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],fade=clamp(b.x/(penX*.9),0,1)**.6;if(fade<=.01)continue;
+    const s=`rgb(${b.r|0},${b.g|0},${b.b|0})`;
+    if(b.glow>.02){ctx.strokeStyle=s;ctx.globalAlpha=.16*b.glow*fade;ctx.lineWidth=b.w*4;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+    ctx.strokeStyle=s;ctx.globalAlpha=fade;ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+  const last=pts[pts.length-1];ctx.globalAlpha=1;ctx.fillStyle=`rgb(${last.r|0},${last.g|0},${last.b|0})`;
+  ctx.beginPath();ctx.arc(last.x,last.y,(3+tint*5)*dpr,0,TAU);ctx.fill();
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+}
+
+/* ---------- camera view with the reading area ---------- */
+const cc=$('#cam'),cx=cc.getContext('2d');let drag=null;
+function drawCam(now){
+  const r=cc.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);const w=Math.round(r.width*d),h=Math.round(r.height*d);
+  if(cc.width!==w||cc.height!==h){cc.width=w;cc.height=h}
+  cx.fillStyle='#111';cx.fillRect(0,0,w,h);if(video.readyState>=2)cx.drawImage(video,0,0,w,h);
+  const z=drag||zone;cx.fillStyle='rgba(0,0,0,.45)';
+  cx.fillRect(0,0,w,z.y0*h);cx.fillRect(0,z.y1*h,w,h-z.y1*h);cx.fillRect(0,z.y0*h,z.x0*w,(z.y1-z.y0)*h);cx.fillRect(z.x1*w,z.y0*h,w-z.x1*w,(z.y1-z.y0)*h);
+  cx.strokeStyle='#fff';cx.lineWidth=d;cx.strokeRect(z.x0*w,z.y0*h,(z.x1-z.x0)*w,(z.y1-z.y0)*h);
+  const lx=(z.x0+z.x1)/2*w;cx.strokeStyle='#ff3b2f';cx.lineWidth=2*d;cx.beginPath();cx.moveTo(lx,z.y0*h);cx.lineTo(lx,z.y1*h);cx.stroke();
+  for(const tr of tracks){if(tr.miss)continue;const c=COLORS[tr.c].rgb;cx.strokeStyle=`rgb(${c})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(tr.x*w,tr.y*h,7*d,0,TAU);cx.stroke()}
+  flashes=flashes.filter(f=>now-f.t<400);
+  for(const f of flashes){const a=1-(now-f.t)/400;cx.strokeStyle=`rgba(255,255,255,${a})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(f.x*w,f.y*h,(8+16*(1-a))*d,0,TAU);cx.stroke()}
+}
+const norm=e=>{const r=cc.getBoundingClientRect();return[clamp((e.clientX-r.left)/r.width,0,1),clamp((e.clientY-r.top)/r.height,0,1)]};
+cc.addEventListener('pointerdown',e=>{cc.setPointerCapture(e.pointerId);const[x,y]=norm(e);drag={sx:x,sy:y,x0:x,y0:y,x1:x,y1:y}});
+cc.addEventListener('pointermove',e=>{if(!drag)return;const[x,y]=norm(e);Object.assign(drag,{x0:Math.min(drag.sx,x),x1:Math.max(drag.sx,x),y0:Math.min(drag.sy,y),y1:Math.max(drag.sy,y)})});
+cc.addEventListener('pointerup',()=>{if(drag&&drag.x1-drag.x0>.05&&drag.y1-drag.y0>.05){zone={x0:drag.x0,y0:drag.y0,x1:drag.x1,y1:drag.y1};saveZone();tracks=[]}drag=null});
+
+/* ---------- keys ---------- */
+const fs=()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}};
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(k==='h'||k==='י')document.body.classList.toggle('clean');
+  else if(k==='f'||k==='כ')fs();
+  else if((k==='c'||k==='ב')&&devices.length>1){devIdx=(devIdx+1)%devices.length;startCam()}});
+cv.addEventListener('dblclick',fs);
+
+/* ---------- loop ---------- */
+let lt=performance.now();
+function loop(now){const dt=Math.min(.05,(now-lt)/1000);lt=now;readCamera(dt,now);frame(dt);if(!document.body.classList.contains('clean'))drawCam(now);requestAnimationFrame(loop)}
+startCam();requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
