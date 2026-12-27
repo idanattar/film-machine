@@ -30,7 +30,7 @@ body.clean .ui{opacity:0;pointer-events:none}
 </head>
 <body>
 <canvas id="line"></canvas>
-<div id="legend" class="ui"><span><i style="background:#ff3b2f"></i>אדום — שבירה</span><span><i style="background:#ffe11a"></i>צהוב — זוהר</span><span><i style="background:#16c47f"></i>ירוק — גל</span><span><i style="background:#2f5bff"></i>כחול — לולאה</span></div>
+<div id="legend" class="ui"><span><i style="background:#ff3b2f"></i>אדום — שבירה</span><span><i style="background:#ffe11a"></i>צהוב — זוהר</span><span><i style="background:#16c47f"></i>ירוק — גל</span><span><i style="background:#2f5bff"></i>כחול — לולאה</span><span><i style="background:#000;box-shadow:0 0 0 1px #888"></i>שחור — חיתוך (על נייר לבן)</span></div>
 <p id="hint" class="ui">גררו מלבן על תמונת המצלמה מעל המדבקות. הקו האדום הוא קו הקריאה. H מסתיר · F מסך מלא · C מחליף מצלמה</p>
 <div id="camBox" class="ui"><canvas id="cam" aria-label="Camera view: drag to set the reading area"></canvas></div>
 <div id="msg"><div><div id="msgText">פותחים מצלמה…</div><button id="go" hidden>הפעלת מצלמה</button></div></div>
@@ -46,7 +46,8 @@ const COLORS=[
   {id:'red',   hue:4,   rgb:[255,59,47]},
   {id:'yellow',hue:54,  rgb:[255,225,26]},
   {id:'green', hue:155, rgb:[22,196,127]},
-  {id:'blue',  hue:230, rgb:[47,91,255]}];
+  {id:'blue',  hue:230, rgb:[47,91,255]},
+  {id:'black', dark:true,rgb:[255,255,255]}];  /* read only on white paper: black on a black record is invisible */
 const MIN_SAT=.5,MIN_VAL=.2,TOL=18;
 
 /* ---------- saved reading area (the only setting) ---------- */
@@ -82,7 +83,11 @@ function detect(){
   wx.drawImage(video,0,0,W,H);const d=wx.getImageData(0,0,W,H).data;
   const X0=Math.floor(zone.x0*W),X1=Math.ceil(zone.x1*W),Y0=Math.floor(zone.y0*H),Y1=Math.ceil(zone.y1*H);
   cls.fill(0);lbl.fill(0);
+  /* is the reading area mostly white paper? then black stickers can be read too */
+  let sum=0,cnt=0;for(let y=Y0;y<Y1;y+=3)for(let x=X0;x<X1;x+=3){const p=(y*W+x)*4;sum+=Math.max(d[p],d[p+1],d[p+2]);cnt++}
+  const paper=cnt&&sum/cnt/255>.55;
   for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const i=y*W+x,p=i*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+    if(paper&&mx/255<.28&&(mx-mn)/(mx||1)<.45){cls[i]=5;continue}
     if(mx/255<MIN_VAL||(mx-mn)/mx<MIN_SAT)continue;const h=hueOf(r,g,b);let best=0,bd=TOL;
     for(let k=0;k<4;k++){const dd=hueDist(h,COLORS[k].hue);if(dd<bd){bd=dd;best=k+1}}cls[i]=best}
   const out=[],st=[];let L=0;
@@ -96,7 +101,7 @@ function detect(){
 function readCamera(dt,now){
   if(!newFrame||video.readyState<2)return;newFrame=!video.requestVideoFrameCallback;
   const unit=areas.length?[...areas].sort((a,b)=>a-b)[Math.floor(areas.length*.3)]:30;
-  const blobs=detect().filter(b=>areas.length<20||b.area<=unit*12);
+  const blobs=detect().filter(b=>areas.length<20||b.area<=unit*40);
   for(const b of blobs)areas.push(b.area);if(areas.length>80)areas.splice(0,areas.length-80);
   const line=(zone.x0+zone.x1)/2;
   for(const t of tracks)t.hit=false;
@@ -104,7 +109,7 @@ function readCamera(dt,now){
     for(const t of tracks){if(t.c!==b.c||t.hit)continue;const dd=Math.hypot(b.x-t.x,b.y-t.y);if(dd<bd){bd=dd;best=t}}
     if(best){const px=best.x;best.x=b.x;best.y=b.y;best.area=b.area;best.hit=true;best.miss=0;best.age++;
       if(best.age>1&&(px-line)*(b.x-line)<0&&Math.abs(b.x-best.x0)>.04&&now-best.last>250){best.last=now;best.x0=b.x;
-        const size=clamp(Math.sqrt(b.area/unit),.6,2.5),across=clamp((b.y-zone.y0)/(zone.y1-zone.y0),0,1);
+        const size=clamp(Math.sqrt(b.area/unit),.8,3.2),across=clamp((b.y-zone.y0)/(zone.y1-zone.y0),0,1);
         trigger(b.c,size,across);flashes.push({x:b.x,y:b.y,t:now,c:b.c})}}
     else tracks.push({c:b.c,x:b.x,y:b.y,x0:b.x,area:b.area,hit:true,miss:0,age:0,last:0})}
   for(const t of tracks)if(!t.hit)t.miss++;tracks=tracks.filter(t=>t.miss<6);
@@ -119,12 +124,13 @@ const cv=$('#line'),ctx=cv.getContext('2d');
 let W=1,H=1,dpr=1,speed=0,t=0;
 const pts=[];                       /* {x,y,r,g,b,w,glow} in device pixels */
 const fx=[];                        /* active effects */
-let col=[235,235,235],tint=0;       /* current pen color mixes toward the last sticker */
+let col=[235,235,235],tint=0,base=0;   /* base: the line's height, moved by black cuts */       /* current pen color mixes toward the last sticker */
 function resize(){dpr=Math.min(2,devicePixelRatio||1);const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
   if(w!==cv.width||h!==cv.height){const sx=w/(cv.width||w),sy=h/(cv.height||h);for(const p of pts){p.x*=sx;p.y*=sy}cv.width=w;cv.height=h}W=w;H=h}
 addEventListener('resize',resize);resize();
 function trigger(c,size,across){
-  const amp=(.6+.8*across)*size,now=t;
+  const amp=(.6+.8*across)*(.6+.4*size),now=t;   /* small sticker ≈1, medium ≈1.4, large ≈1.8 */
+  if(c===4){fx.push({k:'cut',t0:now,dur:.18+.12*size});base=clamp(base+(Math.random()<.5?-1:1)*H*(.12+.06*size),-H*.3,H*.3);return}
   col=COLORS[c].rgb.slice();tint=1;
   if(c===0)fx.push({k:'spike',t0:now,dur:.45,a:H*.16*amp,sign:Math.random()<.5?1:-1});
   if(c===1)fx.push({k:'glow',t0:now,dur:1.6,a:amp});
@@ -134,23 +140,25 @@ function trigger(c,size,across){
 function frame(dt){
   t+=dt;
   const scroll=(90+520*clamp(speed,0,1.2))*dpr;   /* the line moves faster when the record spins */
-  const penX=W*.72;let y=H*.5+Math.sin(t*.7)*H*.015+Math.sin(t*1.9)*H*.006,x=penX,w=2.2*dpr,glow=0;
+  base*=Math.pow(.8,dt);let gap=false;
+  const penX=W*.72;let y=H*.5+base+Math.sin(t*.7)*H*.015+Math.sin(t*1.9)*H*.006,x=penX,w=2.2*dpr,glow=0;
   for(const e of fx){const u=(t-e.t0)/e.dur;if(u<0||u>1)continue;const fall=1-u;
     if(e.k==='spike'){const z=Math.sin(u*Math.PI*9);y+=e.sign*e.a*fall*(z>0?1:-1)*Math.abs(z)**.3}
     else if(e.k==='glow'){w+=7*dpr*e.a*fall;glow=Math.max(glow,fall*e.a)}
     else if(e.k==='wave'){y+=Math.sin(u*e.dur*e.f*TAU)*e.a*Math.min(1,fall*1.6)}
-    else if(e.k==='loop'){const th=u*TAU;x+=Math.sin(th)*e.a*1.6;y+=e.dir*(1-Math.cos(th))*e.a}}
+    else if(e.k==='loop'){const th=u*TAU;x+=Math.sin(th)*e.a*1.6;y+=e.dir*(1-Math.cos(th))*e.a}
+    else if(e.k==='cut')gap=true}
   for(let i=fx.length-1;i>=0;i--)if(t-fx[i].t0>fx[i].dur)fx.splice(i,1);
   tint*=Math.pow(.45,dt);
   const m=tint,c=[235+(col[0]-235)*m,235+(col[1]-235)*m,235+(col[2]-235)*m];
   for(const p of pts)p.x-=scroll*dt;
-  pts.push({x,y,r:c[0],g:c[1],b:c[2],w,glow});
+  pts.push({x,y,r:c[0],g:c[1],b:c[2],w,glow,gap});
   while(pts.length&&pts[0].x<-40*dpr)pts.shift();
   if(pts.length>4000)pts.splice(0,pts.length-4000);
   /* draw */
   ctx.globalCompositeOperation='source-over';ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
   ctx.lineCap='round';ctx.lineJoin='round';ctx.globalCompositeOperation='lighter';
-  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],fade=clamp(b.x/(penX*.9),0,1)**.6;if(fade<=.01)continue;
+  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],fade=clamp(b.x/(penX*.9),0,1)**.6;if(fade<=.01||b.gap||a.gap)continue;
     const s=`rgb(${b.r|0},${b.g|0},${b.b|0})`;
     if(b.glow>.02){ctx.strokeStyle=s;ctx.globalAlpha=.16*b.glow*fade;ctx.lineWidth=b.w*4;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
     ctx.strokeStyle=s;ctx.globalAlpha=fade;ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
@@ -169,7 +177,7 @@ function drawCam(now){
   cx.fillRect(0,0,w,z.y0*h);cx.fillRect(0,z.y1*h,w,h-z.y1*h);cx.fillRect(0,z.y0*h,z.x0*w,(z.y1-z.y0)*h);cx.fillRect(z.x1*w,z.y0*h,w-z.x1*w,(z.y1-z.y0)*h);
   cx.strokeStyle='#fff';cx.lineWidth=d;cx.strokeRect(z.x0*w,z.y0*h,(z.x1-z.x0)*w,(z.y1-z.y0)*h);
   const lx=(z.x0+z.x1)/2*w;cx.strokeStyle='#ff3b2f';cx.lineWidth=2*d;cx.beginPath();cx.moveTo(lx,z.y0*h);cx.lineTo(lx,z.y1*h);cx.stroke();
-  for(const tr of tracks){if(tr.miss)continue;const c=COLORS[tr.c].rgb;cx.strokeStyle=`rgb(${c})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(tr.x*w,tr.y*h,7*d,0,TAU);cx.stroke()}
+  for(const tr of tracks){if(tr.miss)continue;const c=COLORS[tr.c].rgb;cx.strokeStyle=COLORS[tr.c].dark?'#fff':`rgb(${c})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(tr.x*w,tr.y*h,7*d,0,TAU);cx.stroke()}
   flashes=flashes.filter(f=>now-f.t<400);
   for(const f of flashes){const a=1-(now-f.t)/400;cx.strokeStyle=`rgba(255,255,255,${a})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(f.x*w,f.y*h,(8+16*(1-a))*d,0,TAU);cx.stroke()}
 }
