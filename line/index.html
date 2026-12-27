@@ -17,9 +17,14 @@ html,body{height:100%;background:#000;color:#ddd;font:14px/1.4 system-ui,-apple-
 #line{position:fixed;inset:0;width:100%;height:100%;display:block}
 .ui{transition:opacity .4s}
 body.clean .ui{opacity:0;pointer-events:none}
+body.video #camBox,body.video #hint{display:none}
+body.video #line{cursor:crosshair}
 #check{position:fixed;bottom:16px;left:calc(16px + min(320px,42vw) + 14px);max-width:min(380px,40vw);display:flex;flex-direction:column;gap:5px;font-size:13px;line-height:1.35}
 #check div{background:#0d0d0dcc;border:1px solid #2a2a2a;border-radius:6px;padding:5px 9px;color:#ccc}
 #check .warn{border-color:#6b4a12;color:#ffd38a}#check .ok{border-color:#1f5134;color:#9be3b5}#check .info{color:#aab}
+#camBox.big{width:min(760px,58vw)}
+body:has(#camBox.big) #check{left:calc(16px + min(760px,58vw) + 14px)}
+body:has(#camBox.big) #hint{bottom:calc(16px + min(760px,58vw)*.75 + 8px);max-width:min(760px,58vw)}
 #camBox{position:fixed;left:16px;bottom:16px;width:min(320px,42vw);aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:#111;box-shadow:0 0 0 1px #333}
 #cam{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 #legend{position:fixed;top:16px;right:16px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:#aaa;max-width:70vw}
@@ -38,7 +43,7 @@ body.clean .ui{opacity:0;pointer-events:none}
 <body>
 <canvas id="line"></canvas>
 <div id="legend" class="ui"><span><i style="background:#ff2d2d"></i>אדום — שבירה</span><span><i style="background:#ff963c"></i>כתום — האצה</span><span><i style="background:#f0ff28"></i>צהוב — זוהר</span><span><i style="background:#46ff5a"></i>ירוק — גל</span><span><i style="background:#465aff"></i>כחול — לולאה</span><span><i style="background:#eb2dcd"></i>מג׳נטה — הד</span><span><i style="background:#000;box-shadow:0 0 0 1px #888"></i>שחור — חיתוך (על נייר לבן)</span></div>
-<p id="hint" class="ui">ציירו את קו הקריאה: גררו על תמונת המצלמה מנקודה לנקודה, בכל כיוון. מדבקה שחוצה אותו מפעילה את הקו. H מסתיר · F מסך מלא · C מחליף מצלמה · ↓ ↑ מהירות · M צליל</p>
+<p id="hint" class="ui">ציירו את קו הקריאה: גררו על תמונת המצלמה מנקודה לנקודה, בכל כיוון. מדבקה שחוצה אותו מפעילה את הקו. B מגדיל את תמונת המצלמה לציור הקו · H מסתיר · F מסך מלא · C מחליף מצלמה · ↓ ↑ מהירות · M צליל · V וידאו ברקע</p>
 <div id="toast" aria-live="polite"></div>
 <p id="sound" class="ui">לחיצה בכל מקום מפעילה צליל · M משתיק</p>
 <div id="check" class="ui" aria-live="polite"></div>
@@ -249,7 +254,7 @@ function frame(dt){
   while(pts.length&&pts[0].x<-40*dpr)pts.shift();
   if(pts.length>4000)pts.splice(0,pts.length-4000);
   /* draw */
-  ctx.globalCompositeOperation='source-over';ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  bg();
   ctx.lineCap='round';ctx.lineJoin='round';ctx.globalCompositeOperation='lighter';
   /* draw in runs of matching style, so overlapping joints no longer show as beads */
   const q=(v,s)=>Math.round(v/s)*s;
@@ -279,7 +284,38 @@ const KIND={red:'spike',orange:'rush',yellow:'tremble',green:'wave',blue:'loop',
 const SPAN={spike:.5,rush:.6,tremble:.7,wave:1.3,loop:.55,coil:.9,step:1.2};   /* how much of the record (radians) each shape takes */
 const wrapPI=a=>{a=(a+Math.PI)%TAU;return(a<0?a+TAU:a)-Math.PI};
 let marks=[],cands=[],phi=0,omega=0,lastScan=performance.now();
-function mandalaPoint(k,r,a){const ang=k*WEDGE+(k%2?WEDGE-a:a)-Math.PI/2;return[W/2+r*Math.cos(ang),H/2+r*Math.sin(ang)]}
+function mandalaPoint(k,r,a){const ang=k*WEDGE+(k%2?WEDGE-a:a)-Math.PI/2;return[MCX+r*Math.cos(ang),MCY+r*Math.sin(ang)]}
+/* ---------- video behind the drawing (V) ----------
+   The live camera fills the screen, dimmed, and the drawing sits on it. In the mandala modes the mandala is centred on the
+   record's axis (the first point of the reading line) and sized to the reading line, so it lies right on the record. */
+let VIDEO=false;try{VIDEO=localStorage.getItem('line-machine.video')==='1'}catch(e){}   /* off by default: black behind the drawing */
+let VR=null,MCX=0,MCY=0,MR=1;
+function stage(){
+  if(VIDEO&&video.readyState>=2){const vw=video.videoWidth,vh=video.videoHeight,s=Math.min(W/vw,H/vh);VR={x:(W-vw*s)/2,y:(H-vh*s)/2,w:vw*s,h:vh*s};
+    MCX=VR.x+rl.ax*VR.w;MCY=VR.y+rl.ay*VR.h;MR=Math.max(20,Math.hypot((rl.bx-rl.ax)*VR.w,(rl.by-rl.ay)*VR.h))}
+  else{VR=null;MCX=W/2;MCY=H/2;MR=Math.min(W,H)*.46;
+    /* big camera view open: centre the drawing in the free space beside it */
+    const cb=$('#camBox');if(cb.classList.contains('big')&&!document.body.classList.contains('clean')){const r=cb.getBoundingClientRect(),x0=(r.right+12)*dpr;
+      MCX=(x0+W)/2;MR=Math.min(W-x0,H)*.46}}
+  document.body.classList.toggle('video',!!VR);
+}
+function bg(){
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  if(VR){ctx.drawImage(video,VR.x,VR.y,VR.w,VR.h);ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(0,0,W,H)}
+}
+function overlay(){   /* reading line and stickers drawn straight on the big video */
+  if(!VR||document.body.classList.contains('clean'))return;const L=vdrag||rl,X=v=>VR.x+v*VR.w,Y=v=>VR.y+v*VR.h;
+  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.strokeStyle='#ff3b2f';ctx.lineWidth=2.5*dpr;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(X(L.ax),Y(L.ay));ctx.lineTo(X(L.bx),Y(L.by));ctx.stroke();ctx.fillStyle='#ff3b2f';
+  for(const [x,y] of [[L.ax,L.ay],[L.bx,L.by]]){ctx.beginPath();ctx.arc(X(x),Y(y),5*dpr,0,TAU);ctx.fill()}
+  for(const b of seen){if(b.c>BLACK)continue;const k=COLORS[b.c-1];ctx.strokeStyle=k.dark?'#fff':`rgb(${k.rgb})`;ctx.globalAlpha=.7;ctx.lineWidth=1.5*dpr;ctx.beginPath();ctx.arc(X(b.x),Y(b.y),9*dpr,0,TAU);ctx.stroke()}
+  ctx.globalAlpha=1;
+}
+let vdrag=null;
+const vnorm=e=>[clamp((e.clientX*dpr-VR.x)/VR.w,0,1),clamp((e.clientY*dpr-VR.y)/VR.h,0,1)];
+cv.addEventListener('pointerdown',e=>{if(!VR)return;cv.setPointerCapture(e.pointerId);const[x,y]=vnorm(e);vdrag={ax:x,ay:y,bx:x,by:y}});
+cv.addEventListener('pointermove',e=>{if(!vdrag||!VR)return;const[x,y]=vnorm(e);vdrag.bx=x;vdrag.by=y});
+cv.addEventListener('pointerup',()=>{if(vdrag&&Math.hypot((vdrag.bx-vdrag.ax)*AR,vdrag.by-vdrag.ay)>.06){rl={ax:vdrag.ax,ay:vdrag.ay,bx:vdrag.bx,by:vdrag.by};saveLine();tracks=[]}vdrag=null});
 function scanAll(){   /* every sticker in the whole picture, not only on the reading line */
   const {d,W:w,H:hh,paper}=lastFrame,N=w*hh,cl=new Int8Array(N);
   for(let i=0;i<N;i++){const p=i*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
@@ -314,8 +350,8 @@ function mapUpdate(now){
 }
 function mapDraw(dt){
   for(const m of marks)m.grow=clamp(m.grow+(m.gone?-1.5:1.5)*dt,0,1);marks=marks.filter(m=>!(m.gone&&m.grow<=0));
-  const S=Math.min(W,H),A=S*.03,M=480,gl=geom(rl),play=((Math.atan2(gl.dy,gl.dx)-phi)%TAU+TAU)%TAU;
-  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  const S=MR/.46,A=S*.03,M=480,gl=geom(rl),play=((Math.atan2(gl.dy,gl.dx)-phi)%TAU+TAU)%TAU;
+  bg();
   ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#e9e9e9';ctx.lineWidth=1.2*dpr;
   for(let ri=0;ri<NR;ri++){
     const R=S*(.11+.095*ri),ms=marks.filter(m=>Math.min(NR-1,Math.floor(m.rad*NR))===ri),ring=[];
@@ -349,8 +385,9 @@ const RINGS=16;
 const sheet=document.createElement('canvas'),sc=sheet.getContext('2d');
 let sphi=0,ring=0,lastP=null,fading=0;
 function spiral(dt,rush,dx,dy,gap){
-  const S=Math.min(W,H),R0=S*.03,Rmax=S*.46,gapR=(Rmax-R0)/RINGS,MS=gapR/(H*.15);   /* a full spike reaches about one ring away */
+  const S=MR/.46,R0=S*.03,Rmax=S*.46,gapR=(Rmax-R0)/RINGS,MS=gapR/(H*.15);   /* a full spike reaches about one ring away */
   if(sheet.width!==W||sheet.height!==H){sheet.width=W;sheet.height=H;lastP=null}
+  const key=Math.round(MCX)+','+Math.round(MCY)+','+Math.round(MR);if(key!==sheet.key){sheet.key=key;sc.clearRect(0,0,W,H);sphi=0;ring=0;lastP=null}   /* record moved or line redrawn: start afresh */
   if(fading>0){fading-=dt;sc.globalCompositeOperation='destination-out';sc.fillStyle=`rgba(0,0,0,${Math.min(1,dt*1.5).toFixed(3)})`;sc.fillRect(0,0,W,H);sc.globalCompositeOperation='source-over';
     if(fading<=0){sc.clearRect(0,0,W,H);sphi=0;ring=0;lastP=null}}
   else{
@@ -363,7 +400,7 @@ function spiral(dt,rush,dx,dy,gap){
     lastP=[r,a];
     if(ring>=RINGS)fading=3;
   }
-  ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.drawImage(sheet,0,0);
+  bg();ctx.drawImage(sheet,0,0);
   if(lastP&&fading<=0){ctx.fillStyle='#fff';for(let k=0;k<SYM;k++){const P=mandalaPoint(k,lastP[0],lastP[1]);ctx.beginPath();ctx.arc(P[0],P[1],(k?1.4:2.4)*dpr,0,TAU);ctx.fill()}}
 }
 
@@ -449,6 +486,8 @@ addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   else if(k==='f'||k==='כ')fs();
   else if((k==='c'||k==='ב')&&devices.length>1){devIdx=(devIdx+1)%devices.length;startCam()}
   else if(k==='m'||k==='צ'){muted=!muted;if(master)master.gain.value=muted?0:.8;const el=$('#toast');el.textContent=muted?'צליל כבוי':'צליל פועל';el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),900)}
+  else if(k==='b'||k==='נ')$('#camBox').classList.toggle('big')
+  else if(k==='v'||k==='ה'){VIDEO=!VIDEO;try{localStorage.setItem('line-machine.video',VIDEO?'1':'0')}catch(_){}toast(VIDEO?'וידאו ברקע':'רקע שחור')}
   else if(k==='arrowdown'||k==='-'){e.preventDefault();setSlow(SLOW-.05)}
   else if(k==='arrowup'||k==='+'||k==='='){e.preventDefault();setSlow(SLOW+.05)}});
 cv.addEventListener('dblclick',fs);
@@ -456,7 +495,7 @@ addEventListener('hashchange',()=>location.reload());   /* switching between #wh
 
 /* ---------- loop ---------- */
 let lt=performance.now();
-function loop(now){const dt=Math.min(.05,(now-lt)/1000);lt=now;readCamera(dt,now);mapUpdate(now);check(now);frame(dt);if(!document.body.classList.contains('clean'))drawCam(now);requestAnimationFrame(loop)}
+function loop(now){const dt=Math.min(.05,(now-lt)/1000);lt=now;readCamera(dt,now);mapUpdate(now);check(now);stage();frame(dt);overlay();if(!document.body.classList.contains('clean'))drawCam(now);requestAnimationFrame(loop)}
 startCam();requestAnimationFrame(loop);
 }
 </script>
