@@ -51,6 +51,8 @@ const COLORS=[
   {id:'blue',   hue:237, tol:20, rgb:[70,90,255]},
   {id:'magenta',hue:312, tol:20, rgb:[235,45,205]},
   {id:'black',  dark:true,       rgb:[255,255,255]}];  /* read only on white paper: black on a black record is invisible */
+/* index.html#white = a thin white line only; the stickers change its shape, not its color */
+const MONO=location.hash==='#white';
 const BLACK=COLORS.length-1,MIN_SAT=.42,MIN_VAL=.2;   /* the pastel orange measures only ~50% saturation */
 
 /* ---------- saved reading line, drawn between two points (the only setting) ---------- */
@@ -63,6 +65,7 @@ function geom(L){const ax=L.ax*AR,ay=L.ay,dx=L.bx*AR-ax,dy=L.by-ay,len=Math.hypo
 function rel(g,x,y){const px=x*AR-g.ax,py=y-g.ay;return{t:(px*g.dx+py*g.dy)/(g.len*g.len),d:(g.dx*py-g.dy*px)/g.len}}
 const inBand=(g,r)=>r.t>-.05&&r.t<1.05&&Math.abs(r.d)<g.band;
 
+if(MONO){const s=[...document.querySelectorAll('#legend span')].find(e=>e.textContent.includes('זוהר'));if(s)s.lastChild.textContent='צהוב — מקווקו';document.title='Line Machine — white'}
 /* ---------- camera ---------- */
 const video=document.createElement('video');video.muted=true;video.playsInline=true;
 const work=document.createElement('canvas'),wx=work.getContext('2d',{willReadFrequently:true});
@@ -128,7 +131,7 @@ function readCamera(dt,now){
   /* strip speed: how fast tracked stickers move across the line */
   let v=0,n=0;for(const t of tracks)if(t.hit&&t.prev!==undefined){v+=Math.abs(t.d-t.prev)/Math.max(dt,.01);n++}
   for(const t of tracks)t.prev=t.d;
-  speed=speed*.9+(n?v/n:0)*.1;
+  speed=speed*.97+(n?v/n:0)*.03;   /* slow smoothing so the line never lurches */
 }
 
 /* ---------- the line ---------- */
@@ -144,23 +147,24 @@ function trigger(c,size,across){
   const amp=(.6+.8*across)*(.6+.4*size),now=t;   /* small sticker ≈1, medium ≈1.4, large ≈1.8 */
   const id=COLORS[c].id;
   if(id==='black'){fx.push({k:'cut',t0:now,dur:.18+.12*size});base=clamp(base+(Math.random()<.5?-1:1)*H*(.12+.06*size),-H*.3,H*.3);return}
-  col=COLORS[c].rgb.slice();tint=1;
-  if(id==='red')    fx.push({k:'spike',t0:now,dur:.45,a:H*.16*amp,sign:Math.random()<.5?1:-1});
+  if(!MONO){col=COLORS[c].rgb.slice();tint=1}
+  if(id==='red')    fx.push({k:'spike',t0:now,dur:.9,a:H*.16*amp,sign:Math.random()<.5?1:-1});
   if(id==='orange') fx.push({k:'rush', t0:now,dur:1.1,a:amp});            /* the line races forward and pulls straight */
-  if(id==='yellow') fx.push({k:'glow', t0:now,dur:1.6,a:amp});
-  if(id==='green')  fx.push({k:'wave', t0:now,dur:2.2,a:H*.09*amp,f:2.2+amp});
+  if(id==='yellow') fx.push({k:MONO?'dash':'glow',t0:now,dur:MONO?2.4:1.6,a:amp});   /* white mode: the line turns dashed */
+  if(id==='green')  fx.push({k:'wave', t0:now,dur:3,a:H*.09*amp,f:.9+.4*amp});
   if(id==='blue')   fx.push({k:'loop', t0:now,dur:.9,a:H*.07*amp,dir:Math.random()<.5?1:-1});
   if(id==='magenta')fx.push({k:'echo', t0:now,dur:1.8,a:amp});            /* ghost copies above and below, like a double exposure */
 }
 function frame(dt){
   t+=dt;
   let rush=0;for(const e of fx)if(e.k==='rush'){const u=(t-e.t0)/e.dur;if(u>=0&&u<=1)rush=Math.max(rush,(1-u)*e.a)}
-  const scroll=(90+520*clamp(speed,0,1.2))*dpr*(1+2.2*rush);   /* faster when the record spins; orange makes it race */
+  const scroll=(45+110*clamp(speed,0,1.2))*dpr*(1+1.1*rush);   /* calm pace; a spinning record only nudges it, orange makes it race */
   base*=Math.pow(.8,dt);let gap=false,echo=0;
-  const penX=W*.72;let y=H*.5+base+Math.sin(t*.7)*H*.015+Math.sin(t*1.9)*H*.006,x=penX,w=2.2*dpr,glow=0;
+  const penX=W*.72;let y=H*.5+base+Math.sin(t*.7)*H*.015+Math.sin(t*1.9)*H*.006,x=penX,w=(MONO?1.3:2.2)*dpr,glow=0;
   for(const e of fx){const u=(t-e.t0)/e.dur;if(u<0||u>1)continue;const fall=1-u;
-    if(e.k==='spike'){const z=Math.sin(u*Math.PI*9);y+=e.sign*e.a*fall*(z>0?1:-1)*Math.abs(z)**.3}
+    if(e.k==='spike'){const z=Math.sin(u*Math.PI*7);y+=e.sign*e.a*fall*(z>0?1:-1)*Math.abs(z)**.3}
     else if(e.k==='glow'){w+=7*dpr*e.a*fall;glow=Math.max(glow,fall*e.a)}
+    else if(e.k==='dash'){if(Math.floor((t-e.t0)*(5+3*e.a))%2===0)gap=true}
     else if(e.k==='wave'){y+=Math.sin(u*e.dur*e.f*TAU)*e.a*Math.min(1,fall*1.6)}
     else if(e.k==='loop'){const th=u*TAU;x+=Math.sin(th)*e.a*1.6;y+=e.dir*(1-Math.cos(th))*e.a}
     else if(e.k==='cut')gap=true
@@ -182,7 +186,7 @@ function frame(dt){
     ctx.strokeStyle=s;ctx.globalAlpha=fade;ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
     if(b.echo>.02){ctx.lineWidth=b.w*.7;for(const k of [-2,-1,1,2]){const o=k*H*.045*b.echo;ctx.globalAlpha=fade*.4*b.echo/Math.abs(k);ctx.beginPath();ctx.moveTo(a.x,a.y+o);ctx.lineTo(b.x,b.y+o);ctx.stroke()}}}
   const last=pts[pts.length-1];ctx.globalAlpha=1;ctx.fillStyle=`rgb(${last.r|0},${last.g|0},${last.b|0})`;
-  ctx.beginPath();ctx.arc(last.x,last.y,(3+tint*5)*dpr,0,TAU);ctx.fill();
+  ctx.beginPath();ctx.arc(last.x,last.y,(MONO?2.2:3+tint*5)*dpr,0,TAU);ctx.fill();
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
 }
 
@@ -215,6 +219,7 @@ addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   else if(k==='f'||k==='כ')fs();
   else if((k==='c'||k==='ב')&&devices.length>1){devIdx=(devIdx+1)%devices.length;startCam()}});
 cv.addEventListener('dblclick',fs);
+addEventListener('hashchange',()=>location.reload());   /* switching between #white and color needs a fresh start */
 
 /* ---------- loop ---------- */
 let lt=performance.now();
