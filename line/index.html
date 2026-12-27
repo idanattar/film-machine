@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Line Machine</title>
-<meta name="claude:search" content="A camera-only installation page: a webcam reads colored round stickers on a spinning record or paper strip, and each color changes one continuous glowing line on a black screen. Red breaks it into spikes, yellow makes it thick and glowing, green turns it into a wave, blue draws a loop. Minimal setup, like an oscilloscope or pen plotter driven by stickers.">
+<meta name="claude:search" content="A camera-only installation page: a webcam reads colored round stickers on a spinning record or paper strip, and each color changes one continuous glowing line on a black screen. Red breaks it into spikes, orange makes it race, yellow makes it glow, green turns it into a wave, blue draws a loop, magenta echoes it. Minimal setup, like an oscilloscope or pen plotter driven by stickers.">
 <style>
 /* VOICE: almost nothing on screen; the line is the work.
    IDEA: a pen plotter / oscilloscope trace written by stickers.
@@ -30,7 +30,7 @@ body.clean .ui{opacity:0;pointer-events:none}
 </head>
 <body>
 <canvas id="line"></canvas>
-<div id="legend" class="ui"><span><i style="background:#ff3b2f"></i>אדום — שבירה</span><span><i style="background:#ffe11a"></i>צהוב — זוהר</span><span><i style="background:#16c47f"></i>ירוק — גל</span><span><i style="background:#2f5bff"></i>כחול — לולאה</span><span><i style="background:#000;box-shadow:0 0 0 1px #888"></i>שחור — חיתוך (על נייר לבן)</span></div>
+<div id="legend" class="ui"><span><i style="background:#ff2d2d"></i>אדום — שבירה</span><span><i style="background:#ff963c"></i>כתום — האצה</span><span><i style="background:#f0ff28"></i>צהוב — זוהר</span><span><i style="background:#46ff5a"></i>ירוק — גל</span><span><i style="background:#465aff"></i>כחול — לולאה</span><span><i style="background:#eb2dcd"></i>מג׳נטה — הד</span><span><i style="background:#000;box-shadow:0 0 0 1px #888"></i>שחור — חיתוך (על נייר לבן)</span></div>
 <p id="hint" class="ui">גררו מלבן על תמונת המצלמה מעל המדבקות. הקו האדום הוא קו הקריאה. H מסתיר · F מסך מלא · C מחליף מצלמה</p>
 <div id="camBox" class="ui"><canvas id="cam" aria-label="Camera view: drag to set the reading area"></canvas></div>
 <div id="msg"><div><div id="msgText">פותחים מצלמה…</div><button id="go" hidden>הפעלת מצלמה</button></div></div>
@@ -42,13 +42,16 @@ const $=s=>document.querySelector(s);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const TAU=Math.PI*2;
 /* ---------- the four sticker colors (fixed; no calibration) ---------- */
+/* hues measured from Idan's sticker sheets; tol is how far a pixel may stray. red and orange sit 26° apart, so theirs are narrow */
 const COLORS=[
-  {id:'red',   hue:4,   rgb:[255,59,47]},
-  {id:'yellow',hue:54,  rgb:[255,225,26]},
-  {id:'green', hue:155, rgb:[22,196,127]},
-  {id:'blue',  hue:230, rgb:[47,91,255]},
-  {id:'black', dark:true,rgb:[255,255,255]}];  /* read only on white paper: black on a black record is invisible */
-const MIN_SAT=.5,MIN_VAL=.2,TOL=18;
+  {id:'red',    hue:1,   tol:10, rgb:[255,45,45]},
+  {id:'orange', hue:27,  tol:12, rgb:[255,150,60]},
+  {id:'yellow', hue:62,  tol:16, rgb:[240,255,40]},
+  {id:'green',  hue:112, tol:20, rgb:[70,255,90]},
+  {id:'blue',   hue:237, tol:20, rgb:[70,90,255]},
+  {id:'magenta',hue:312, tol:20, rgb:[235,45,205]},
+  {id:'black',  dark:true,       rgb:[255,255,255]}];  /* read only on white paper: black on a black record is invisible */
+const BLACK=COLORS.length-1,MIN_SAT=.42,MIN_VAL=.2;   /* the pastel orange measures only ~50% saturation */
 
 /* ---------- saved reading area (the only setting) ---------- */
 let zone={x0:.1,y0:.58,x1:.9,y1:.95};
@@ -87,9 +90,9 @@ function detect(){
   let sum=0,cnt=0;for(let y=Y0;y<Y1;y+=3)for(let x=X0;x<X1;x+=3){const p=(y*W+x)*4;sum+=Math.max(d[p],d[p+1],d[p+2]);cnt++}
   const paper=cnt&&sum/cnt/255>.55;
   for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const i=y*W+x,p=i*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
-    if(paper&&mx/255<.28&&(mx-mn)/(mx||1)<.45){cls[i]=5;continue}
-    if(mx/255<MIN_VAL||(mx-mn)/mx<MIN_SAT)continue;const h=hueOf(r,g,b);let best=0,bd=TOL;
-    for(let k=0;k<4;k++){const dd=hueDist(h,COLORS[k].hue);if(dd<bd){bd=dd;best=k+1}}cls[i]=best}
+    if(paper&&mx/255<.28&&(mx-mn)/(mx||1)<.45){cls[i]=BLACK+1;continue}
+    if(mx/255<MIN_VAL||(mx-mn)/mx<MIN_SAT)continue;const h=hueOf(r,g,b);let best=0,bd=99;
+    for(let k=0;k<BLACK;k++){const dd=hueDist(h,COLORS[k].hue);if(dd<=COLORS[k].tol&&dd<bd){bd=dd;best=k+1}}cls[i]=best}
   const out=[],st=[];let L=0;
   for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const i=y*W+x,c=cls[i];if(!c||lbl[i])continue;
     L++;let n=0,sx=0,sy=0;st.length=0;st.push(i);lbl[i]=L;
@@ -130,29 +133,35 @@ function resize(){dpr=Math.min(2,devicePixelRatio||1);const w=Math.round(innerWi
 addEventListener('resize',resize);resize();
 function trigger(c,size,across){
   const amp=(.6+.8*across)*(.6+.4*size),now=t;   /* small sticker ≈1, medium ≈1.4, large ≈1.8 */
-  if(c===4){fx.push({k:'cut',t0:now,dur:.18+.12*size});base=clamp(base+(Math.random()<.5?-1:1)*H*(.12+.06*size),-H*.3,H*.3);return}
+  const id=COLORS[c].id;
+  if(id==='black'){fx.push({k:'cut',t0:now,dur:.18+.12*size});base=clamp(base+(Math.random()<.5?-1:1)*H*(.12+.06*size),-H*.3,H*.3);return}
   col=COLORS[c].rgb.slice();tint=1;
-  if(c===0)fx.push({k:'spike',t0:now,dur:.45,a:H*.16*amp,sign:Math.random()<.5?1:-1});
-  if(c===1)fx.push({k:'glow',t0:now,dur:1.6,a:amp});
-  if(c===2)fx.push({k:'wave',t0:now,dur:2.2,a:H*.09*amp,f:2.2+amp});
-  if(c===3)fx.push({k:'loop',t0:now,dur:.9,a:H*.07*amp,dir:Math.random()<.5?1:-1});
+  if(id==='red')    fx.push({k:'spike',t0:now,dur:.45,a:H*.16*amp,sign:Math.random()<.5?1:-1});
+  if(id==='orange') fx.push({k:'rush', t0:now,dur:1.1,a:amp});            /* the line races forward and pulls straight */
+  if(id==='yellow') fx.push({k:'glow', t0:now,dur:1.6,a:amp});
+  if(id==='green')  fx.push({k:'wave', t0:now,dur:2.2,a:H*.09*amp,f:2.2+amp});
+  if(id==='blue')   fx.push({k:'loop', t0:now,dur:.9,a:H*.07*amp,dir:Math.random()<.5?1:-1});
+  if(id==='magenta')fx.push({k:'echo', t0:now,dur:1.8,a:amp});            /* ghost copies above and below, like a double exposure */
 }
 function frame(dt){
   t+=dt;
-  const scroll=(90+520*clamp(speed,0,1.2))*dpr;   /* the line moves faster when the record spins */
-  base*=Math.pow(.8,dt);let gap=false;
+  let rush=0;for(const e of fx)if(e.k==='rush'){const u=(t-e.t0)/e.dur;if(u>=0&&u<=1)rush=Math.max(rush,(1-u)*e.a)}
+  const scroll=(90+520*clamp(speed,0,1.2))*dpr*(1+2.2*rush);   /* faster when the record spins; orange makes it race */
+  base*=Math.pow(.8,dt);let gap=false,echo=0;
   const penX=W*.72;let y=H*.5+base+Math.sin(t*.7)*H*.015+Math.sin(t*1.9)*H*.006,x=penX,w=2.2*dpr,glow=0;
   for(const e of fx){const u=(t-e.t0)/e.dur;if(u<0||u>1)continue;const fall=1-u;
     if(e.k==='spike'){const z=Math.sin(u*Math.PI*9);y+=e.sign*e.a*fall*(z>0?1:-1)*Math.abs(z)**.3}
     else if(e.k==='glow'){w+=7*dpr*e.a*fall;glow=Math.max(glow,fall*e.a)}
     else if(e.k==='wave'){y+=Math.sin(u*e.dur*e.f*TAU)*e.a*Math.min(1,fall*1.6)}
     else if(e.k==='loop'){const th=u*TAU;x+=Math.sin(th)*e.a*1.6;y+=e.dir*(1-Math.cos(th))*e.a}
-    else if(e.k==='cut')gap=true}
+    else if(e.k==='cut')gap=true
+    else if(e.k==='echo')echo=Math.max(echo,fall*e.a)}
+  if(rush>0)y=H*.5+base+(y-H*.5-base)*(1-Math.min(.85,rush*.6));
   for(let i=fx.length-1;i>=0;i--)if(t-fx[i].t0>fx[i].dur)fx.splice(i,1);
   tint*=Math.pow(.45,dt);
   const m=tint,c=[235+(col[0]-235)*m,235+(col[1]-235)*m,235+(col[2]-235)*m];
   for(const p of pts)p.x-=scroll*dt;
-  pts.push({x,y,r:c[0],g:c[1],b:c[2],w,glow,gap});
+  pts.push({x,y,r:c[0],g:c[1],b:c[2],w,glow,gap,echo});
   while(pts.length&&pts[0].x<-40*dpr)pts.shift();
   if(pts.length>4000)pts.splice(0,pts.length-4000);
   /* draw */
@@ -161,7 +170,8 @@ function frame(dt){
   for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],fade=clamp(b.x/(penX*.9),0,1)**.6;if(fade<=.01||b.gap||a.gap)continue;
     const s=`rgb(${b.r|0},${b.g|0},${b.b|0})`;
     if(b.glow>.02){ctx.strokeStyle=s;ctx.globalAlpha=.16*b.glow*fade;ctx.lineWidth=b.w*4;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
-    ctx.strokeStyle=s;ctx.globalAlpha=fade;ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+    ctx.strokeStyle=s;ctx.globalAlpha=fade;ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+    if(b.echo>.02){ctx.lineWidth=b.w*.7;for(const k of [-2,-1,1,2]){const o=k*H*.045*b.echo;ctx.globalAlpha=fade*.4*b.echo/Math.abs(k);ctx.beginPath();ctx.moveTo(a.x,a.y+o);ctx.lineTo(b.x,b.y+o);ctx.stroke()}}}
   const last=pts[pts.length-1];ctx.globalAlpha=1;ctx.fillStyle=`rgb(${last.r|0},${last.g|0},${last.b|0})`;
   ctx.beginPath();ctx.arc(last.x,last.y,(3+tint*5)*dpr,0,TAU);ctx.fill();
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
