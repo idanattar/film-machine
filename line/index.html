@@ -59,10 +59,10 @@ const TAU=Math.PI*2;
 /* ---------- the four sticker colors (fixed; no calibration) ---------- */
 /* hues measured from Idan's sticker sheets; tol is how far a pixel may stray. red and orange sit 26° apart, so theirs are narrow */
 const COLORS=[
-  {id:'red',    hue:1,   tol:10, rgb:[255,45,45]},
-  {id:'orange', hue:27,  tol:12, rgb:[255,150,60]},
+  {id:'red',    hue:3,   tol:13, rgb:[255,45,45]},     /* the turntable test read red up to 12° */
+  {id:'orange', hue:28,  tol:11, rgb:[255,150,60]},
   {id:'yellow', hue:62,  tol:16, rgb:[240,255,40]},
-  {id:'green',  hue:112, tol:20, rgb:[70,255,90]},
+  {id:'green',  hue:124, tol:23, rgb:[70,255,90]},     /* sheet photo 112°, turntable camera 139° */
   {id:'blue',   hue:237, tol:20, rgb:[70,90,255]},
   {id:'magenta',hue:312, tol:20, rgb:[235,45,205]},
   {id:'black',  dark:true,       rgb:[255,255,255]}];  /* read only on white paper: black on a black record is invisible */
