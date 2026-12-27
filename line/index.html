@@ -17,6 +17,9 @@ html,body{height:100%;background:#000;color:#ddd;font:14px/1.4 system-ui,-apple-
 #line{position:fixed;inset:0;width:100%;height:100%;display:block}
 .ui{transition:opacity .4s}
 body.clean .ui{opacity:0;pointer-events:none}
+#check{position:fixed;bottom:16px;left:calc(16px + min(320px,42vw) + 14px);max-width:min(380px,40vw);display:flex;flex-direction:column;gap:5px;font-size:13px;line-height:1.35}
+#check div{background:#0d0d0dcc;border:1px solid #2a2a2a;border-radius:6px;padding:5px 9px;color:#ccc}
+#check .warn{border-color:#6b4a12;color:#ffd38a}#check .ok{border-color:#1f5134;color:#9be3b5}#check .info{color:#aab}
 #camBox{position:fixed;left:16px;bottom:16px;width:min(320px,42vw);aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:#111;box-shadow:0 0 0 1px #333}
 #cam{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 #legend{position:fixed;top:16px;right:16px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:#aaa;max-width:70vw}
@@ -25,7 +28,7 @@ body.clean .ui{opacity:0;pointer-events:none}
 #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
 #msg button{margin-top:12px;height:44px;padding:0 20px;border-radius:8px;border:1px solid #555;background:#1a1a1a;color:#fff;font:inherit;cursor:pointer}
 #msg[hidden]{display:none}
-#toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:28px;color:#fff;opacity:0;transition:opacity .3s;pointer-events:none}
+#toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);font-size:24px;white-space:nowrap;color:#fff;opacity:0;transition:opacity .3s;pointer-events:none}
 #toast.on{opacity:.9}
 #sound{position:fixed;bottom:16px;right:16px;font-size:13px;color:#aaa;background:#111;border:1px solid #333;border-radius:8px;padding:8px 12px}
 #sound.off{display:none}
@@ -38,6 +41,7 @@ body.clean .ui{opacity:0;pointer-events:none}
 <p id="hint" class="ui">ציירו את קו הקריאה: גררו על תמונת המצלמה מנקודה לנקודה, בכל כיוון. מדבקה שחוצה אותו מפעילה את הקו. H מסתיר · F מסך מלא · C מחליף מצלמה · ↓ ↑ מהירות · M צליל</p>
 <div id="toast" aria-live="polite"></div>
 <p id="sound" class="ui">לחיצה בכל מקום מפעילה צליל · M משתיק</p>
+<div id="check" class="ui" aria-live="polite"></div>
 <div id="camBox" class="ui"><canvas id="cam" aria-label="Camera view: drag to set the reading area"></canvas></div>
 <div id="msg"><div><div id="msgText">פותחים מצלמה…</div><button id="go" hidden>הפעלת מצלמה</button></div></div>
 
@@ -99,15 +103,16 @@ function detect(){
   const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return[];
   const W=160,H=Math.round(160*vh/vw);
   if(work.width!==W||work.height!==H){work.width=W;work.height=H;lbl=new Int32Array(W*H);cls=new Int8Array(W*H)}
-  wx.drawImage(video,0,0,W,H);const d=wx.getImageData(0,0,W,H).data;AR=vw/vh;
+  wx.drawImage(video,0,0,W,H);const d=wx.getImageData(0,0,W,H).data;AR=vw/vh;lastFrame={d,W,H};
   const g=geom(rl),bx=g.band/AR;
   const X0=Math.max(0,Math.floor((Math.min(rl.ax,rl.bx)-bx)*W)),X1=Math.min(W,Math.ceil((Math.max(rl.ax,rl.bx)+bx)*W));
   const Y0=Math.max(0,Math.floor((Math.min(rl.ay,rl.by)-g.band)*H)),Y1=Math.min(H,Math.ceil((Math.max(rl.ay,rl.by)+g.band)*H));
   cls.fill(0);lbl.fill(0);
   const band=new Uint8Array(W*H);for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++)if(inBand(g,rel(g,(x+.5)/W,(y+.5)/H)))band[y*W+x]=1;
+  lastFrame.band=band;
   /* is the reading area mostly white paper? then black stickers can be read too */
   let sum=0,cnt=0;for(let y=Y0;y<Y1;y+=3)for(let x=X0;x<X1;x+=3){if(!band[y*W+x])continue;const p=(y*W+x)*4;sum+=Math.max(d[p],d[p+1],d[p+2]);cnt++}
-  const paper=cnt&&sum/cnt/255>.55;
+  const paper=cnt&&sum/cnt/255>.55;lastFrame.paper=paper;
   for(let y=Y0;y<Y1;y++)for(let x=X0;x<X1;x++){const i=y*W+x;if(!band[i])continue;const p=i*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
     if(paper&&mx/255<.28&&(mx-mn)/(mx||1)<.45){cls[i]=BLACK+1;continue}
     if(mx/255<MIN_VAL||(mx-mn)/mx<MIN_SAT)continue;const h=hueOf(r,g,b);let best=0,bd=99;
@@ -122,7 +127,7 @@ function detect(){
 }
 function readCamera(dt,now){
   if(!newFrame||video.readyState<2)return;newFrame=!video.requestVideoFrameCallback;
-  const unit=areas.length?[...areas].sort((a,b)=>a-b)[Math.floor(areas.length*.3)]:30;
+  const unit=areas.length?[...areas].sort((a,b)=>a-b)[Math.floor(areas.length*.3)]:30;unitG=unit;
   const blobs=detect().filter(b=>areas.length<20||b.area<=unit*40);
   for(const b of blobs)areas.push(b.area);if(areas.length>80)areas.splice(0,areas.length-80);
   const g=geom(rl);
@@ -259,6 +264,57 @@ function frame(dt){
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
 }
 
+/* ---------- instant feedback: what the camera sees, and what to fix ----------
+   Every quarter second the whole camera picture is checked (not only the reading line).
+   A sticker that appears and stays still (record stopped) answers at once: its sound, its shape, and a note of what was recognised. */
+let lastFrame=null,unitG=30,fixed=[],seen=[],advice=[],lastCheck=0;const bootAt=performance.now();
+const NAME={red:'אדום',orange:'כתום',yellow:'צהוב',green:'ירוק',blue:'כחול',magenta:'מג׳נטה',black:'שחור'};
+const sizeName=s=>s<1.3?'קטנה':s<1.75?'בינונית':'גדולה';
+function hueName(h){return h<15||h>=345?'אדום':h<45?'כתום':h<75?'צהוב':h<170?'ירוק':h<260?'כחול':h<300?'סגול':'ורוד'}
+function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),1600)}
+function check(now){
+  if(!lastFrame||now-lastCheck<250)return;lastCheck=now;
+  const {d,W,H,band}=lastFrame,N=W*H,cl=new Int16Array(N),hue=new Float32Array(N);let vs=0,glare=0,bp=0;
+  for(let i=0;i<N;i++){const p=i*4,r=d[p],g=d[p+1],b=d[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),v=mx/255,s=mx?(mx-mn)/mx:0;vs+=v;
+    if(band&&band[i]){bp++;if(v>.96&&s<.12)glare++}
+    if(s>=MIN_SAT&&v>=MIN_VAL){const hh=hueOf(r,g,b);hue[i]=hh;let best=0,bd=99;
+      for(let k=0;k<BLACK;k++){const dd=hueDist(hh,COLORS[k].hue);if(dd<=COLORS[k].tol&&dd<bd){bd=dd;best=k+1}}cl[i]=best||100}   /* 100: a strong color we don't know */
+    else if(s>=.22&&v>.45){hue[i]=hueOf(r,g,b);cl[i]=101}}                                                                       /* 101: too pale to read */
+  const lab=new Int32Array(N),st=[],blobs=[];let L=0;
+  for(let i=0;i<N;i++){if(!cl[i]||lab[i])continue;const c=cl[i];L++;let n=0,sx=0,sy=0,sxx=0,syy=0,sxy=0,hs=0;st.length=0;st.push(i);lab[i]=L;
+    while(st.length){const j=st.pop(),x=j%W,y=(j-x)/W;n++;sx+=x;sy+=y;sxx+=x*x;syy+=y*y;sxy+=x*y;hs+=hue[j];
+      for(const q of [x>0?j-1:-1,x<W-1?j+1:-1,y>0?j-W:-1,y<H-1?j+W:-1])if(q>=0&&!lab[q]&&cl[q]===c){lab[q]=L;st.push(q)}}
+    if(n<6||n>Math.max(unitG*12,60))continue;   /* bigger than ~12 stickers: a label or background, not a sticker */
+    const mx=sx/n,my=sy/n,a=sxx/n-mx*mx,b=syy/n-my*my,cxy=sxy/n-mx*my,tr=(a+b)/2,dt=Math.sqrt(Math.max(0,((a-b)/2)**2+cxy*cxy));
+    blobs.push({c,x:mx/W,y:my/H,n,hue:hs/n,elong:Math.sqrt((tr+dt)/Math.max(.01,tr-dt))})}
+  const g=geom(rl),still=speed<.05,out=[];
+  const radius=b=>Math.hypot(b.x*AR-g.ax,b.y-g.ay);   /* assumes the reading line starts at the record's centre */
+  if(vs/N<.22)out.push(['warn','חשוך מדי — הוסיפו אור לבן']);
+  if(bp&&glare>bp*.03)out.push(['warn','בוהק על קו הקריאה — הזיזו את המנורה הצידה']);
+  const known=blobs.filter(b=>b.c<=BLACK),odd=blobs.filter(b=>b.c===100&&b.n>=unitG*.5),pale=blobs.filter(b=>b.c===101&&b.n>=unitG*.6&&b.n<=unitG*8);
+  for(const b of odd.slice(0,2))out.push(['warn',`כתם ${hueName(b.hue)} שלא זוהה כמדבקה (גוון ${Math.round(b.hue)}°)`]);
+  if(pale.length)out.push(['warn',`${pale.length>1?pale.length+' כתמים חיוורים':'כתם חיוור'} מדי לקריאה — צבע רווי יותר או אור חזק יותר`]);
+  const far=known.filter(b=>radius(b)>g.len*1.06);
+  if(far.length)out.push(['warn',`${far.map(b=>NAME[COLORS[b.c-1].id]).join(', ')}: מחוץ לטווח קו הקריאה — הארכו את הקו או קרבו את המדבקה`]);
+  const merged=known.filter(b=>b.n>unitG*1.9&&b.elong>1.6);
+  if(merged.length)out.push(['info',`${merged.map(b=>NAME[COLORS[b.c-1].id]).join(', ')}: מדבקות נוגעות — ייקראו כמדבקה אחת חזקה`]);
+  if(!still&&known.some(b=>b.elong>2.6))out.push(['warn','המדבקות מטושטשות — האטו את הסיבוב או הוסיפו אור']);
+  if(known.length){const cnt={};for(const b of known){const k=NAME[COLORS[b.c-1].id];cnt[k]=(cnt[k]||0)+1}
+    out.push([out.some(o=>o[0]==='warn')?'info':'ok','זוהו: '+Object.entries(cnt).map(([k,v])=>v+' '+k).join(' · ')])}
+  else out.push(['info','לא זוהו מדבקות בתמונה']);
+  advice=out;$('#check').replaceChildren(...out.slice(0,5).map(([cls,txt])=>{const e=document.createElement('div');e.className=cls;e.textContent=(cls==='warn'?'⚠ ':cls==='ok'?'✓ ':'')+txt;return e}));
+  /* a sticker that just appeared and stays put: answer it right away */
+  for(const f of fixed)f.hit=false;
+  for(const b of known){let m=null,bd=.035;for(const f of fixed){if(f.c!==b.c||f.hit)continue;const dd=Math.hypot(f.x-b.x,f.y-b.y);if(dd<bd){bd=dd;m=f}}
+    if(m){Object.assign(m,{x:b.x,y:b.y,n:b.n,hit:true,miss:0});m.seen++}else fixed.push({c:b.c,x:b.x,y:b.y,n:b.n,hit:true,miss:0,seen:1,said:now-bootAt<2500})}
+  for(const f of fixed)if(!f.hit)f.miss++;fixed=fixed.filter(f=>f.miss<4);
+  for(const f of fixed){if(f.said||f.seen<3)continue;f.said=true;if(!still)continue;
+    const c=f.c-1,size=clamp(Math.sqrt(f.n/unitG),.8,3.2),along=clamp(radius(f)/g.len,0,1),step=Math.min(10,Math.floor(along*10)+1);
+    trigger(c,size,along,1);flashes.push({x:f.x,y:f.y,t:now,c});
+    toast(`${NAME[COLORS[c].id]} · ${sizeName(size)} · מדרגה ${step} מתוך 10`+(radius(f)>g.len*1.06?' · מחוץ לקו!':''))}
+  seen=blobs;
+}
+
 /* ---------- camera view with the reading area ---------- */
 const cc=$('#cam'),cx=cc.getContext('2d');let drag=null;
 function drawCam(now){
@@ -272,6 +328,8 @@ function drawCam(now){
   cx.strokeStyle='#ff3b2f';cx.lineWidth=3*d;cx.lineCap='round';cx.beginPath();cx.moveTo(L.ax*w,L.ay*h);cx.lineTo(L.bx*w,L.by*h);cx.stroke();
   cx.fillStyle='#ff3b2f';for(const [x,y] of [[L.ax,L.ay],[L.bx,L.by]]){cx.beginPath();cx.arc(x*w,y*h,5*d,0,TAU);cx.fill()}
   for(const tr of tracks){if(tr.miss)continue;const c=COLORS[tr.c].rgb;cx.strokeStyle=COLORS[tr.c].dark?'#fff':`rgb(${c})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(tr.x*w,tr.y*h,7*d,0,TAU);cx.stroke()}
+  for(const b of seen){if(b.c<=BLACK)continue;cx.setLineDash([3*d,3*d]);cx.strokeStyle='#ffd38a';cx.lineWidth=1.5*d;cx.beginPath();cx.arc(b.x*w,b.y*h,9*d,0,TAU);cx.stroke();cx.setLineDash([])}
+  for(const b of seen){if(b.c>BLACK)continue;const k=COLORS[b.c-1];cx.strokeStyle=k.dark?'#fff':`rgb(${k.rgb})`;cx.globalAlpha=.6;cx.lineWidth=d;cx.beginPath();cx.arc(b.x*w,b.y*h,6*d,0,TAU);cx.stroke();cx.globalAlpha=1}
   flashes=flashes.filter(f=>now-f.t<400);
   for(const f of flashes){const a=1-(now-f.t)/400;cx.strokeStyle=`rgba(255,255,255,${a})`;cx.lineWidth=2*d;cx.beginPath();cx.arc(f.x*w,f.y*h,(8+16*(1-a))*d,0,TAU);cx.stroke()}
 }
@@ -295,7 +353,7 @@ addEventListener('hashchange',()=>location.reload());   /* switching between #wh
 
 /* ---------- loop ---------- */
 let lt=performance.now();
-function loop(now){const dt=Math.min(.05,(now-lt)/1000);lt=now;readCamera(dt,now);frame(dt);if(!document.body.classList.contains('clean'))drawCam(now);requestAnimationFrame(loop)}
+function loop(now){const dt=Math.min(.05,(now-lt)/1000);lt=now;readCamera(dt,now);check(now);frame(dt);if(!document.body.classList.contains('clean'))drawCam(now);requestAnimationFrame(loop)}
 startCam();requestAnimationFrame(loop);
 }
 </script>
