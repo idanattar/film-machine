@@ -27,14 +27,17 @@ body.clean .ui{opacity:0;pointer-events:none}
 #msg[hidden]{display:none}
 #toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:28px;color:#fff;opacity:0;transition:opacity .3s;pointer-events:none}
 #toast.on{opacity:.9}
+#sound{position:fixed;bottom:16px;right:16px;font-size:13px;color:#aaa;background:#111;border:1px solid #333;border-radius:8px;padding:8px 12px}
+#sound.off{display:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <canvas id="line"></canvas>
 <div id="legend" class="ui"><span><i style="background:#ff2d2d"></i>אדום — שבירה</span><span><i style="background:#ff963c"></i>כתום — האצה</span><span><i style="background:#f0ff28"></i>צהוב — זוהר</span><span><i style="background:#46ff5a"></i>ירוק — גל</span><span><i style="background:#465aff"></i>כחול — לולאה</span><span><i style="background:#eb2dcd"></i>מג׳נטה — הד</span><span><i style="background:#000;box-shadow:0 0 0 1px #888"></i>שחור — חיתוך (על נייר לבן)</span></div>
-<p id="hint" class="ui">ציירו את קו הקריאה: גררו על תמונת המצלמה מנקודה לנקודה, בכל כיוון. מדבקה שחוצה אותו מפעילה את הקו. H מסתיר · F מסך מלא · C מחליף מצלמה · ↓ ↑ מהירות</p>
+<p id="hint" class="ui">ציירו את קו הקריאה: גררו על תמונת המצלמה מנקודה לנקודה, בכל כיוון. מדבקה שחוצה אותו מפעילה את הקו. H מסתיר · F מסך מלא · C מחליף מצלמה · ↓ ↑ מהירות · M צליל</p>
 <div id="toast" aria-live="polite"></div>
+<p id="sound" class="ui">לחיצה בכל מקום מפעילה צליל · M משתיק</p>
 <div id="camBox" class="ui"><canvas id="cam" aria-label="Camera view: drag to set the reading area"></canvas></div>
 <div id="msg"><div><div id="msgText">פותחים מצלמה…</div><button id="go" hidden>הפעלת מצלמה</button></div></div>
 
@@ -148,7 +151,47 @@ let col=[235,235,235],tint=0,base=0;   /* base: the line's height, moved by blac
 function resize(){dpr=Math.min(2,devicePixelRatio||1);const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
   if(w!==cv.width||h!==cv.height){const sx=w/(cv.width||w),sy=h/(cv.height||h);for(const p of pts){p.x*=sx;p.y*=sy}cv.width=w;cv.height=h}W=w;H=h}
 addEventListener('resize',resize);resize();
+/* ---------- sound: each sticker plays what it does to the line ---------- */
+/* pitch comes from the sticker's place along the reading line, on a pentatonic scale so any mix sounds musical */
+const SCALE=[0,3,5,7,10,12,15,17,19,22];
+let AC=null,master=null,verb=null,noise=null,muted=false;
+function initAudio(){
+  if(AC){if(AC.state!=='running')AC.resume();return}
+  try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){return}
+  const comp=AC.createDynamicsCompressor();comp.threshold.value=-20;comp.ratio.value=4;comp.connect(AC.destination);
+  master=AC.createGain();master.gain.value=muted?0:.8;master.connect(comp);
+  const len=Math.round(AC.sampleRate*2),ir=AC.createBuffer(2,len,AC.sampleRate);
+  for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3)}
+  verb=AC.createConvolver();verb.buffer=ir;const wet=AC.createGain();wet.gain.value=.22;verb.connect(wet);wet.connect(master);
+  noise=AC.createBuffer(1,AC.sampleRate,AC.sampleRate);const nd=noise.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+  $('#sound').classList.add('off');
+}
+addEventListener('pointerdown',initAudio);addEventListener('keydown',initAudio);
+function voice(){const g=AC.createGain();g.gain.value=0;g.connect(master);g.connect(verb);return g}
+function env(g,t0,a,peak,hold,rel){g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(peak,t0+a);g.gain.setValueAtTime(peak,t0+a+hold);g.gain.exponentialRampToValueAtTime(.0001,t0+a+hold+rel)}
+function osc(type,f,t0,dur,dest){const o=AC.createOscillator();o.type=type;o.frequency.setValueAtTime(f,t0);if(dest)o.connect(dest);o.start(t0);o.stop(t0+dur+.05);return o}
+function lfo(rate,depth,target,t0,dur){const l=osc('sine',rate,t0,dur,null),g=AC.createGain();g.gain.value=depth;l.connect(g);g.connect(target)}
+function sound(id,size,along){
+  if(!AC||AC.state!=='running'||muted)return;
+  const t0=AC.currentTime+.01,v=.1+.06*clamp(size,.8,3.2),f=196*2**(SCALE[Math.min(9,Math.floor(clamp(along,0,.999)*10))]/12);
+  if(id==='red'){        /* spikes: a sharp falling zap */
+    const g=voice();env(g,t0,.003,v,.02,.28);const o=osc('sawtooth',f*4,t0,.35,g);o.frequency.exponentialRampToValueAtTime(f*.5,t0+.28)}
+  else if(id==='orange'){/* rush: a rising whoosh of air */
+    const g=voice();env(g,t0,.06,v*1.4,.35,.5);const n=AC.createBufferSource();n.buffer=noise;const bp=AC.createBiquadFilter();bp.type='bandpass';bp.Q.value=3;
+    bp.frequency.setValueAtTime(250,t0);bp.frequency.exponentialRampToValueAtTime(5000,t0+.85);n.connect(bp);bp.connect(g);n.start(t0);n.stop(t0+1)}
+  else if(id==='yellow'){/* shiver: a high tone with fast tremolo */
+    const g=voice();env(g,t0,.02,v*.55,.9,.5);const tr=AC.createGain();tr.gain.value=.5;tr.connect(g);osc('sine',f*4,t0,1.5,tr);lfo(24,.5,tr.gain,t0,1.5)}
+  else if(id==='green'){ /* wave: a soft tone that sways */
+    const g=voice();env(g,t0,.2,v*.55,1.3,1);const o=osc('triangle',f,t0,2.6,g);lfo(2.2,f*.035,o.frequency,t0,2.6)}
+  else if(id==='blue'){  /* loop: the pitch climbs and comes back round */
+    const g=voice();env(g,t0,.02,v*.8,.55,.45);const o=osc('sine',f,t0,1.1,g);o.frequency.exponentialRampToValueAtTime(f*2,t0+.4);o.frequency.exponentialRampToValueAtTime(f,t0+.85)}
+  else if(id==='magenta'){/* spring: a quick run of plucks, one per small loop */
+    const n=3+Math.round(size*1.5);for(let i=0;i<n;i++){const tt=t0+i*.085,g=voice();env(g,tt,.003,v*.6,0,.2);osc('triangle',f*2*2**(SCALE[i%6]/12),tt,.25,g)}}
+  else if(id==='black'){ /* step: a low thud as the line drops or rises */
+    const g=voice();env(g,t0,.005,v*1.3,.05,.45);const o=osc('sine',110,t0,.55,g);o.frequency.exponentialRampToValueAtTime(52,t0+.35)}
+}
 function trigger(c,size,across){
+  sound(COLORS[c].id,size,across);
   const amp=(.6+.8*across)*(.6+.4*size),now=t;   /* small sticker ≈1, medium ≈1.4, large ≈1.8 */
   const id=COLORS[c].id;
   const jump=()=>clamp(base+(Math.random()<.5?-1:1)*H*(.12+.06*size),-H*.3,H*.3);
@@ -241,6 +284,7 @@ addEventListener('keydown',e=>{const k=e.key.toLowerCase();
   if(k==='h'||k==='י')document.body.classList.toggle('clean');
   else if(k==='f'||k==='כ')fs();
   else if((k==='c'||k==='ב')&&devices.length>1){devIdx=(devIdx+1)%devices.length;startCam()}
+  else if(k==='m'||k==='צ'){muted=!muted;if(master)master.gain.value=muted?0:.8;const el=$('#toast');el.textContent=muted?'צליל כבוי':'צליל פועל';el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),900)}
   else if(k==='arrowdown'||k==='-'){e.preventDefault();setSlow(SLOW-.05)}
   else if(k==='arrowup'||k==='+'||k==='='){e.preventDefault();setSlow(SLOW+.05)}});
 cv.addEventListener('dblclick',fs);
