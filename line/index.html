@@ -148,6 +148,8 @@ function trigger(c,size,across){
   const id=COLORS[c].id;
   if(id==='black'){fx.push({k:'cut',t0:now,dur:.18+.12*size});base=clamp(base+(Math.random()<.5?-1:1)*H*(.12+.06*size),-H*.3,H*.3);return}
   if(!MONO){col=COLORS[c].rgb.slice();tint=1}
+  /* at most three effects at once: on a busy record new stickers replace the oldest instead of piling up */
+  const live=fx.filter(e=>e.k!=='cut');if(live.length>=3)fx.splice(fx.indexOf(live[0]),1);
   if(id==='red')    fx.push({k:'spike',t0:now,dur:.9,a:H*.16*amp,sign:Math.random()<.5?1:-1});
   if(id==='orange') fx.push({k:'rush', t0:now,dur:1.1,a:amp});            /* the line races forward and pulls straight */
   if(id==='yellow') fx.push({k:MONO?'dash':'glow',t0:now,dur:MONO?2.4:1.6,a:amp});   /* white mode: the line turns dashed */
@@ -180,11 +182,18 @@ function frame(dt){
   /* draw */
   ctx.globalCompositeOperation='source-over';ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
   ctx.lineCap='round';ctx.lineJoin='round';ctx.globalCompositeOperation='lighter';
-  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],fade=clamp(b.x/(penX*.9),0,1)**.6;if(fade<=.01||b.gap||a.gap)continue;
-    const s=`rgb(${b.r|0},${b.g|0},${b.b|0})`;
-    if(b.glow>.02){ctx.strokeStyle=s;ctx.globalAlpha=.16*b.glow*fade;ctx.lineWidth=b.w*4;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
-    ctx.strokeStyle=s;ctx.globalAlpha=fade;ctx.lineWidth=b.w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
-    if(b.echo>.02){ctx.lineWidth=b.w*.7;for(const k of [-2,-1,1,2]){const o=k*H*.045*b.echo;ctx.globalAlpha=fade*.4*b.echo/Math.abs(k);ctx.beginPath();ctx.moveTo(a.x,a.y+o);ctx.lineTo(b.x,b.y+o);ctx.stroke()}}}
+  /* draw in runs of matching style, so overlapping joints no longer show as beads */
+  const q=(v,s)=>Math.round(v/s)*s;
+  function runs(keyOf,apply,off){let key=null,open=false;
+    for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],fade=clamp(b.x/(penX*.9),0,1)**.6;
+      const k=(fade<=.01||a.gap||b.gap)?null:keyOf(b,fade);
+      if(k!==key){if(open){ctx.stroke();open=false}key=k;if(k!==null){apply(b,fade);ctx.beginPath();ctx.moveTo(a.x,a.y+off(a));open=true}}
+      if(k!==null)ctx.lineTo(b.x,b.y+off(b))}
+    if(open)ctx.stroke()}
+  const rgb=b=>`rgb(${q(b.r,12)|0},${q(b.g,12)|0},${q(b.b,12)|0})`,zero=()=>0;
+  runs((b,f)=>b.glow>.02?rgb(b)+q(.16*b.glow*f,.03)+'|'+q(b.w*4,dpr*1.5):null,(b,f)=>{ctx.strokeStyle=rgb(b);ctx.globalAlpha=q(.16*b.glow*f,.03);ctx.lineWidth=q(b.w*4,dpr*1.5)},zero);
+  runs((b,f)=>rgb(b)+q(f,.08)+'|'+q(b.w,dpr*.5),(b,f)=>{ctx.strokeStyle=rgb(b);ctx.globalAlpha=q(f,.08);ctx.lineWidth=q(b.w,dpr*.5)},zero);
+  for(const k of [-2,-1,1,2])runs((b,f)=>b.echo>.02?rgb(b)+q(f*.4*b.echo/Math.abs(k),.05):null,(b,f)=>{ctx.strokeStyle=rgb(b);ctx.globalAlpha=q(f*.4*b.echo/Math.abs(k),.05);ctx.lineWidth=q(b.w*.7,dpr*.5)},b=>k*H*.045*(b.echo||0));
   const last=pts[pts.length-1];ctx.globalAlpha=1;ctx.fillStyle=`rgb(${last.r|0},${last.g|0},${last.b|0})`;
   ctx.beginPath();ctx.arc(last.x,last.y,(MONO?2.2:3+tint*5)*dpr,0,TAU);ctx.fill();
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
